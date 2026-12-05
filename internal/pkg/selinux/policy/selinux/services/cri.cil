@@ -307,6 +307,26 @@
 (allow pod_t kata_helper_exec_t (fs_classes (ro)))
 (allow pod_t kata_helper_exec_t (file (entrypoint execute)))
 
+; gVisor's host-side runtime binary (runsc) launches Sentry and Gofer under the
+; sandbox's MCS-scoped pod_t process label via --host-selinux. Keep its
+; entrypoint transition separate from generic bin_exec_t, matching Kata's
+; finite host-helper contract.
+(type gvisor_helper_exec_t)
+(call system_f (gvisor_helper_exec_t))
+(context gvisor_helper_exec_t (system_u object_r gvisor_helper_exec_t (systemLow systemLow)))
+(filecon "/usr/local/bin/runsc" file gvisor_helper_exec_t)
+(filecon "/usr/local/bin/gvisor-bin/.*" file gvisor_helper_exec_t)
+(allow pod_containerd_t gvisor_helper_exec_t (fs_classes (ro)))
+(allow pod_containerd_t gvisor_helper_exec_t (file (execute_no_trans execute)))
+(allow pod_t gvisor_helper_exec_t (fs_classes (ro)))
+(allow pod_t gvisor_helper_exec_t (file (entrypoint execute execute_no_trans)))
+; gVisor's runsc create (pod_containerd_t) donates the lifecycle pinring
+; io_uring anon_inode FD to Sentry and Gofer (pod_t) across execve, and
+; systrap traces its own stub threads within the same MCS-constrained pod_t
+; category pair. Permit only those observed edges on concrete pod_t.
+(allow pod_t pod_containerd_t (anon_inode (read write)))
+(allow pod_t self (process (ptrace)))
+
 ; Kata VMMs open the immutable guest kernel, root image, CoCo initrd, and QEMU
 ; firmware directly. QEMU selects machine firmware and option ROMs from its
 ; dedicated packaged data directory, so label every regular file in that
@@ -334,7 +354,7 @@
 ; instance. Permit only those observed startup edges for the concrete domains;
 ; do not broaden the pod_p attribute, generic filesystem classes, or either
 ; socket class.
-(allow pod_t pod_containerd_t (unix_stream_socket (read write accept connectto getattr getopt listen)))
+(allow pod_t pod_containerd_t (unix_stream_socket (read write accept connectto getattr getopt listen shutdown)))
 (allow pod_t init_t (unix_dgram_socket (sendto)))
 (allow pod_t rootfs_t (dir (read open mounton)))
 (allow pod_t pod_containerd_socket_t (sock_file (write unlink)))

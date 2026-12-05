@@ -18,6 +18,7 @@
 /usr/lib/udev/hwdb[.]bin	--	system_u:object_r:udev_hwdb_t:s0
 /usr/share/zoneinfo(/.*)?	system_u:object_r:etc_t:s0
 /usr/lib/udev/rules.d(/.*)?	system_u:object_r:udev_rules_t:s0
+/usr/local/bin/gvisor-bin/.*	--	system_u:object_r:gvisor_helper_exec_t:s0
 /usr/local/share/ovmf/AMDSEV.fd	--	system_u:object_r:kata_guest_image_t:s0
 /usr/local/share/kata-containers/vmlinux.container	--	system_u:object_r:kata_guest_image_t:s0
 /usr/local/share/kata-containers/vmlinuz.container	--	system_u:object_r:kata_guest_image_t:s0
@@ -40,6 +41,7 @@
 /usr/bin/udevadm	--	system_u:object_r:udev_exec_t:s0
 /usr/bin/modprobe	--	system_u:object_r:modprobe_exec_t:s0
 /usr/bin/containerd	system_u:object_r:containerd_exec_t:s0
+/usr/local/bin/runsc	--	system_u:object_r:gvisor_helper_exec_t:s0
 /usr/bin/systemd-udevd	--	system_u:object_r:udev_exec_t:s0
 /usr/local/libexec/virtiofsd	--	system_u:object_r:kata_helper_exec_t:s0
 /usr/local/bin/cloud-hypervisor	--	system_u:object_r:kata_helper_exec_t:s0
