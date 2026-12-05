@@ -64,6 +64,24 @@ func TestLookupFileContextForKataHostHelpers(t *testing.T) {
 	}
 }
 
+func TestLookupFileContextForGvisorHostHelpers(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{
+		"/usr/local/bin/runsc",
+		"/usr/local/bin/gvisor-bin/gvisor_sentry",
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+
+			context, ok, err := LookupFileContext(path, 0)
+			require.NoError(t, err)
+			require.True(t, ok, "LookupFileContext(%q) did not match", path)
+			assert.Equal(t, "system_u:object_r:gvisor_helper_exec_t:s0", context)
+		})
+	}
+}
+
 func TestLookupFileContextForKataGuestBootArtifacts(t *testing.T) {
 	t.Parallel()
 
@@ -486,6 +504,29 @@ func TestKataPodDomainHasOnlyDedicatedHostHelperEntrypoints(t *testing.T) {
 	assert.NotContains(t, string(policy), "(allow pod_t bin_exec_t (file (entrypoint")
 }
 
+func TestGvisorPodDomainHasOnlyDedicatedHostHelperEntrypoints(t *testing.T) {
+	t.Parallel()
+
+	policy, err := os.ReadFile("policy/selinux/services/cri.cil")
+	require.NoError(t, err)
+
+	for _, path := range []string{
+		"/usr/local/bin/runsc",
+		"/usr/local/bin/gvisor-bin/.*",
+	} {
+		assert.Contains(t, string(policy), `(filecon "`+path+`" file gvisor_helper_exec_t)`)
+	}
+
+	assert.Contains(t, string(policy), "(allow pod_containerd_t gvisor_helper_exec_t (file (execute_no_trans execute)))")
+	assert.Contains(t, string(policy), "(allow pod_t gvisor_helper_exec_t (file (entrypoint execute execute_no_trans)))")
+	assert.Contains(t, string(policy), "(allow pod_t pod_containerd_t (anon_inode (read write)))")
+	assert.Contains(t, string(policy), "(allow pod_t self (process (ptrace)))")
+	assert.NotContains(t, string(policy), "(allow pod_p bin_exec_t (file (entrypoint")
+	assert.NotContains(t, string(policy), "(allow pod_t bin_exec_t (file (entrypoint")
+	assert.NotContains(t, string(policy), "(allow pod_p pod_containerd_t (anon_inode")
+	assert.NotContains(t, string(policy), "(allow pod_p self (process (ptrace")
+}
+
 func TestKataPodDomainsMayStartHostSandboxHelpers(t *testing.T) {
 	t.Parallel()
 
@@ -495,7 +536,7 @@ func TestKataPodDomainsMayStartHostSandboxHelpers(t *testing.T) {
 	// Ordinary Kata sandboxes launch the VMM under the MCS-scoped pod_t label;
 	// privileged sandboxes leave it in pod_containerd_t. These are the bounded
 	// startup edges observed across both enforcing paths.
-	assert.Contains(t, string(policy), "(allow pod_t pod_containerd_t (unix_stream_socket (read write accept connectto getattr getopt listen)))")
+	assert.Contains(t, string(policy), "(allow pod_t pod_containerd_t (unix_stream_socket (read write accept connectto getattr getopt listen shutdown)))")
 	assert.Contains(t, string(policy), "(allow pod_t init_t (unix_dgram_socket (sendto)))")
 	assert.Contains(t, string(policy), "(allow pod_t rootfs_t (dir (read open mounton)))")
 	assert.Contains(t, string(policy), "(allow pod_t pod_containerd_socket_t (sock_file (write unlink)))")
