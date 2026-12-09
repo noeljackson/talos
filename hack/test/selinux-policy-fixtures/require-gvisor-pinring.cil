@@ -1,0 +1,1 @@
+(neverallow pod_t pod_containerd_t (anon_inode (read write)))
