@@ -1327,6 +1327,12 @@ func (suite *StorageSuite) provisionRAID1Mirror(raidName string, minDisks int) (
 		return suite.mdArrayStatusMatches(nodeCtx, raidName, expectedDevice, memberDisks)
 	}, raidAssertTimeout, raidAssertInterval, "MD array status not reported for %q", raidName)
 
+	// mdadm >= 4.4 no longer adds a write-intent bitmap by default; without one an
+	// unclean shutdown forces a full resync.
+	devName, ok := suite.raidArrayDevName(nodeCtx, raidName)
+	suite.Require().True(ok, "MD array %q has no block device", raidName)
+	suite.Require().Equal("bitmap", suite.ReadFile(nodeCtx, filepath.Join("/sys/class/block", devName, "md/consistency_policy")))
+
 	return nodeCtx, expectedDevice, userDisks, teardown
 }
 
@@ -1397,9 +1403,7 @@ func (suite *StorageSuite) assertRAIDUserVolumeReadyMounted(nodeCtx context.Cont
 
 // TestRAIDArrayGrow provisions a raid1 array across two disks, then grows it by
 // adding a third matched disk, verifying the MDArrayStatus picks up all three
-// members and starts rebuilding. It intentionally does not wait for the resync to
-// finish (see mdArrayGrewToMembers). The array is torn down through the MDService
-// (talosctl wipe md) RPC.
+// members and starts rebuilding.
 func (suite *StorageSuite) TestRAIDArrayGrow_RAID1() {
 	const raidName = "mdgrow"
 
@@ -1415,6 +1419,8 @@ func (suite *StorageSuite) TestRAIDArrayGrow_RAID1() {
 	suite.Require().Eventually(func() bool {
 		return suite.mdArrayStatusMatches(nodeCtx, raidName, expectedDevice, grownMemberDisks)
 	}, raidAssertTimeout, raidAssertInterval, "MD array status was not grown for %q", raidName)
+
+	suite.requireMDArrayIdle(nodeCtx, raidName)
 }
 
 // TestRAIDBootArrayDegradedReboot simulates a boot array member dying and verifies the
@@ -1475,6 +1481,8 @@ echo b > /proc/sysrq-trigger
 	suite.Require().Eventually(func() bool {
 		return suite.mdArrayStatusMatches(nodeCtx, raidName, status.TypedSpec().Device, members)
 	}, raidAssertTimeout, raidAssertInterval, "boot array %q was not rebuilt", raidName)
+
+	suite.requireMDArrayIdle(nodeCtx, raidName)
 }
 
 // TestRAIDArrayUserVolumeDisk provisions a disk-backed (whole-device) UserVolume
@@ -1586,6 +1594,19 @@ func (suite *StorageSuite) mdArrayStatusMatches(ctx context.Context, name, devic
 	}
 
 	return true
+}
+
+// requireMDArrayIdle waits until the MDArrayStatus reports the resync finished.
+func (suite *StorageSuite) requireMDArrayIdle(ctx context.Context, name string) {
+	suite.Require().EventuallyWithT(func(collect *assert.CollectT) {
+		status, err := safe.StateGetByID[*storageres.MDArrayStatus](ctx, suite.Client.COSI, name)
+		if !assert.NoError(collect, err) {
+			return
+		}
+
+		assert.Equal(collect, storageres.MDArrayPhaseReady, status.TypedSpec().Status)
+		assert.Equal(collect, "idle", status.TypedSpec().SyncAction)
+	}, raidAssertTimeout, raidAssertInterval, "MD array %q did not return to ready/idle", name)
 }
 
 func sameStringSet(a, b []string) bool {
@@ -1854,6 +1875,74 @@ func (suite *StorageSuite) testLVMOnEncryptedRawVolumes(vgEnc, selector string) 
 		return found == len(opened)
 	}, assertTimeout, assertInterval,
 		"no PV in %q on the opened device (ciphertext %v, opened %v)", vgEnc, ciphertext, opened)
+
+	suite.assertVGStatus(nodeCtx, vgEnc, opened)
+}
+
+// TestLVMExtendOnEncryptedRawVolumes grows a VG on encrypted raw volumes.
+//
+// LVM reports an opened LUKS device as /dev/mapper/<name> while the VG spec
+// names it /dev/dm-N: unless the reconciler matches them by device identity,
+// the existing member lands in the vgextend call, LVM rejects the whole call,
+// and the new PVs never join.
+func (suite *StorageSuite) TestLVMExtendOnEncryptedRawVolumes() {
+	if testing.Short() {
+		suite.T().Skip("skipping test in short mode.")
+	}
+
+	if suite.Cluster == nil || suite.Cluster.Provisioner() != base.ProvisionerQEMU {
+		suite.T().Skip("skipping test for non-qemu provisioner")
+	}
+
+	node := suite.RandomDiscoveredNodeInternalIP(machine.TypeWorker)
+
+	k8sNode, err := suite.GetK8sNodeByInternalIP(suite.ctx, node)
+	suite.Require().NoError(err)
+
+	nodeName := k8sNode.Name
+
+	userDisks := suite.UserDisks(suite.ctx, node)
+
+	if len(userDisks) < 1 {
+		suite.T().Skipf("not enough user disks on %s/%s: %q", node, nodeName, userDisks)
+	}
+
+	defer suite.assertUserDisksReleased(suite.ctx, node, nodeName, userDisks)
+
+	nodeCtx := client.WithNode(suite.ctx, node)
+
+	disk, err := safe.StateGetByID[*block.Disk](nodeCtx, suite.Client.COSI, filepath.Base(userDisks[0]))
+	suite.Require().NoError(err)
+	suite.Require().NotEmpty(disk.TypedSpec().Symlinks)
+
+	diskMatch := fmt.Sprintf("'%s' in disk.symlinks", disk.TypedSpec().Symlinks[0])
+
+	const (
+		vgEnc      = "vgencext"
+		passphrase = "encryptedrawvolume"
+	)
+
+	var rawNames, ciphertext, opened []string
+
+	defer func() { suite.cleanupRawVG(nodeCtx, vgEnc, rawNames, ciphertext, userDisks[0]) }()
+
+	provision := func(names ...string) {
+		rawNames = append(rawNames, names...)
+
+		c, o := suite.provisionEncryptedRawVolumes(nodeCtx, diskMatch, passphrase, names...)
+
+		ciphertext = append(ciphertext, c...)
+		opened = append(opened, o...)
+	}
+
+	provision("lvmencext0")
+
+	suite.PatchMachineConfig(nodeCtx, vgDocSelector(vgEnc, `volume.partition_label.startsWith("r-lvmencext")`))
+	suite.assertVGStatus(nodeCtx, vgEnc, opened)
+
+	provision("lvmencext1", "lvmencext2")
+
+	suite.T().Logf("encrypted raw volumes: ciphertext %v, opened %v", ciphertext, opened)
 
 	suite.assertVGStatus(nodeCtx, vgEnc, opened)
 }
