@@ -527,6 +527,27 @@ func TestGvisorPodDomainHasOnlyDedicatedHostHelperEntrypoints(t *testing.T) {
 	assert.NotContains(t, string(policy), "(allow pod_p self (process (ptrace")
 }
 
+func TestMetalWorkerPodDomainHasBoundedUffdIoctl(t *testing.T) {
+	t.Parallel()
+
+	policy, err := os.ReadFile("policy/selinux/services/cri.cil")
+	require.NoError(t, err)
+
+	assert.Contains(t, string(policy), "(type metal_worker_t)")
+	assert.Contains(t, string(policy), "(call pod_p (metal_worker_t))")
+	assert.Contains(t, string(policy), "(allow metal_worker_t self (anon_inode (ioctl)))")
+	assert.Contains(t, string(policy), "(allow metal_worker_t self (io_uring (allowed)))")
+	assert.NotContains(t, string(policy), "(typeattributeset mcs_exempt_p metal_worker_t)")
+	assert.NotContains(t, string(policy), "(allow pod_p self (anon_inode (ioctl")
+	assert.NotContains(t, string(policy), "(allow pod_t self (anon_inode (ioctl")
+
+	boundaries, err := os.ReadFile("policy/selinux/common/runtime-boundaries.cil")
+	require.NoError(t, err)
+
+	assert.Contains(t, string(boundaries), "(neverallow pod_t self (anon_inode (ioctl)))")
+	assert.Contains(t, string(boundaries), "(typeattributeset mcs_constrained_runtime_p (pod_t metal_worker_t node_exporter_t sandboxd_t))")
+}
+
 func TestKataPodDomainsMayStartHostSandboxHelpers(t *testing.T) {
 	t.Parallel()
 

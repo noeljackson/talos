@@ -388,6 +388,15 @@
 ; Preserve Cilium's namespace metadata lookup without giving ordinary pods
 ; that host-observer edge or granting Cilium machine-management rights.
 (allow cilium_t sandboxd_t (fs_classes (ro)))
+
+; Dedicated MCS-constrained Pod domain for cw-metal-worker (codewire#8109,
+; codewire#8538). Permits anon_inode ioctl (UFFDIO_API/REGISTER/COPY/ZEROPAGE/
+; WAKE/UNREGISTER) and io_uring strictly on metal_worker_t, keeping ordinary
+; pod_t sandboxes without anon_inode ioctl. Never exempt from MCS comparison.
+(type metal_worker_t)
+(call pod_p (metal_worker_t))
+(allow metal_worker_t self (anon_inode (ioctl)))
+(allow metal_worker_t self (io_uring (allowed)))
 (typeattribute not_containerd_exec_t)
 (typeattributeset not_containerd_exec_t (not containerd_exec_t))
 ; Keep the runc helper in pod_containerd_t. CRI's explicit process label moves

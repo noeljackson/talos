@@ -1,0 +1,1 @@
+(allow pod_t self (anon_inode (ioctl)))
