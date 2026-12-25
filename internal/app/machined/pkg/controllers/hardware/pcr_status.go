@@ -39,6 +39,7 @@ type PCRStatusController struct {
 
 	numberOfExtensions int
 	unlockedSince      time.Time
+	lockStatusCreated  bool
 }
 
 // Name implements controller.Controller interface.
@@ -72,6 +73,10 @@ func (ctrl *PCRStatusController) Outputs() []controller.Output {
 	return []controller.Output{
 		{
 			Type: hardware.PCRStatusType,
+			Kind: controller.OutputExclusive,
+		},
+		{
+			Type: hardware.PCRLockStatusType,
 			Kind: controller.OutputExclusive,
 		},
 	}
@@ -140,7 +145,7 @@ func (ctrl *PCRStatusController) Run(ctx context.Context, r controller.Runtime, 
 
 			if len(waitingFor) > 0 {
 				if warn {
-					logger.Warn("TPM is not locked yet, privileged processes can unseal TPM-sealed disk encryption keys",
+					logger.Warn("TPM is not locked yet, privileged processes can unseal TPM-sealed disk encryption keys, CRI won't start until the TPM is locked",
 						zap.Duration("unlocked_for", time.Since(ctrl.unlockedSince).Round(time.Second)),
 						zap.Strings("waiting_for", waitingFor),
 					)
@@ -155,7 +160,19 @@ func (ctrl *PCRStatusController) Run(ctx context.Context, r controller.Runtime, 
 
 			ctrl.numberOfExtensions++
 			warnCh = nil
-		case 2: // nothing to do, we are done
+
+			fallthrough
+		case 2:
+			// the PCR is locked, announce it (e.g. CRI waits for it to start)
+			if !ctrl.lockStatusCreated {
+				if err := safe.WriterModify(ctx, r, hardware.NewPCRLockStatus(constants.UKIPCR), func(*hardware.PCRLockStatus) error {
+					return nil
+				}); err != nil {
+					return fmt.Errorf("error creating PCRLockStatus resource: %w", err)
+				}
+
+				ctrl.lockStatusCreated = true
+			}
 		}
 
 		r.ResetRestartBackoff()
@@ -227,11 +244,14 @@ func pendingVolumes(ctx context.Context, r controller.Reader) ([]string, error) 
 }
 
 // pendingRequiredVolumes returns the human-readable list of the required volumes which are not ready yet.
+//
+// A required volume which is ready, but whose key slots are not synced yet, is pending as well:
+// the sync might need the TPM.
 func pendingRequiredVolumes(volumeStatusByID map[string]*block.VolumeStatus) []string {
 	var waitingFor []string
 
 	for _, volumeID := range requiredVolumeIDs {
-		if volumeStatus := volumeStatusByID[volumeID]; volumeStatus == nil || !volumeStatus.TypedSpec().IsReady() {
+		if volumeStatus := volumeStatusByID[volumeID]; volumeStatus == nil || !volumeStatus.TypedSpec().IsReady() || volumeStatus.TypedSpec().EncryptionKeySyncPending {
 			waitingFor = append(waitingFor, describePendingVolume(volumeID, volumeStatus))
 		}
 	}
@@ -291,6 +311,10 @@ func describePendingVolume(volumeID string, volumeStatus *block.VolumeStatus) st
 
 	if volumeStatus.TypedSpec().ErrorMessage != "" {
 		return fmt.Sprintf("volume %q (%s: %s)", volumeID, volumeStatus.TypedSpec().Phase, volumeStatus.TypedSpec().ErrorMessage)
+	}
+
+	if volumeStatus.TypedSpec().IsReady() && volumeStatus.TypedSpec().EncryptionKeySyncPending {
+		return fmt.Sprintf("volume %q (%s, key slots not synced yet)", volumeID, volumeStatus.TypedSpec().Phase)
 	}
 
 	return fmt.Sprintf("volume %q (%s)", volumeID, volumeStatus.TypedSpec().Phase)

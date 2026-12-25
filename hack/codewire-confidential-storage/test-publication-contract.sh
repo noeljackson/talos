@@ -112,8 +112,8 @@ verify_identity() {
 		keys == ["commitAbbreviationLength", "release", "releaseCommit", "schema", "upstreamRepository"] and
 		.schema == "codewire.talos-runtime-source-identity/v1" and
 		.upstreamRepository == "https://github.com/siderolabs/talos" and
-		.release == "v1.14.8" and
-		.releaseCommit == "e3d06c54ff647f9d532478881b710e6d02f25853" and
+		.release == "v1.14.9" and
+		.releaseCommit == "94a941e8d4bb48e89d341b82d9591d31f8db7790" and
 		.commitAbbreviationLength == 9
 	' "${identity}" >/dev/null
 }

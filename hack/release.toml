@@ -7,7 +7,7 @@ match_deps = "^github.com/((talos-systems|siderolabs)/[a-zA-Z0-9-]+)$"
 ignore_deps = ["github.com/coredns/coredns"]
 
 # previous release
-previous = "v1.14.7"
+previous = "v1.14.8"
 
 pre_release = false
 
@@ -18,17 +18,23 @@ preface = """
     [notes.updates]
         title = "Component Updates"
         description = """\
-Linux: 6.18.67
-containerd: 2.3.8
-runc: 1.5.3
+Linux: 6.18.70
+runc: 1.5.4
+etcd: 3.7.5
 
 Talos is built with Go 1.26.12.
 """
 
-    [notes.unattended_install_failures]
-        title = "Unattended Install"
+    [notes.01_cri_tpm_lock]
+        title = "CRI Waits for the TPM Lock"
         description = """\
-The installer now refuses to install to a disk which is in use (e.g. a partition of the disk is mounted, or the disk is a member of an active RAID array).
+The container runtime (CRI), and with it the kubelet and all pods, now starts only after the TPM is locked (PCR 11 is extended with the `start-the-world` phase).
+The TPM is locked once `STATE`, `EPHEMERAL` and every volume encrypted with a TPM key are ready; this also applies to nodes without a TPM.
+For `STATE`, Talos also waits until its key slots are synced with the machine configuration.
+If such a volume never becomes ready (e.g. its disk selector matches no disk), the kubelet doesn't start: Talos logs a warning every 5 minutes listing the volumes it is waiting for,
+and `talosctl service cri` shows that it is waiting for the TPM to be locked.
+Fix or remove the volume configuration to let the node proceed.
+The new `PCRLockStatus` resource (`talosctl get pcrlockstatus`) is present once the TPM is locked.
 """
 
 [make_deps]
