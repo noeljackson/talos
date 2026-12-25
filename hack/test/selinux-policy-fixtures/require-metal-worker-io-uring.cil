@@ -1,0 +1,1 @@
+(neverallow metal_worker_t self (io_uring (allowed)))

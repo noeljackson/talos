@@ -18,13 +18,16 @@
 (neverallow pod_t self (perf_event (all)))
 (neverallow pod_t init_t (file (read open)))
 (neverallow pod_t sandboxd_t (file (read open)))
+; Ordinary pods cannot run ioctls on anon_inode (e.g. userfaultfd UFFDIO_*).
+; Only the dedicated MCS-constrained metal_worker_t domain receives it.
+(neverallow pod_t self (anon_inode (ioctl)))
 
 ; This intersection must stay empty. Every process can fork itself, so the
 ; assertion fails if these constrained domains acquire MCS exemption, even
 ; indirectly through an attribute.
 (typeattribute unexpected_mcs_exempt_p)
 (typeattribute mcs_constrained_runtime_p)
-(typeattributeset mcs_constrained_runtime_p (pod_t node_exporter_t sandboxd_t))
+(typeattributeset mcs_constrained_runtime_p (pod_t metal_worker_t node_exporter_t sandboxd_t))
 (typeattributeset unexpected_mcs_exempt_p (and mcs_exempt_p mcs_constrained_runtime_p))
 (neverallow unexpected_mcs_exempt_p self (process (fork)))
 
