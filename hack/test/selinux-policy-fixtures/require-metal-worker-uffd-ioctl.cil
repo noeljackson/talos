@@ -1,0 +1,1 @@
+(neverallow metal_worker_t self (anon_inode (ioctl)))
